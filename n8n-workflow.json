@@ -1,0 +1,204 @@
+{
+  "name": "Local Stock Analyst AI Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -688,
+        -80
+      ],
+      "id": "322a7cef-49f7-42f4-9feb-c3388b37a41f",
+      "name": "When chat message received",
+      "webhookId": "6be44bcb-7e19-4f4d-b71d-c31df5808898"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "You are a Senior Quantitative Architect. Your purpose is to convert user natural language into structured analytical parameters.\nAlways identify: start_date (YYYY-MM-DD), end_date (YYYY-MM-DD), and tickers (a clean JSON array).\nIf the user specifies a single ticker, put it in the array: e.g., ['AAPL'].\nIf the user says 'all', use the default portfolio: ['AAPL', 'MSFT', 'SPY'].\nIf the user provides an ambiguous date, assume the last 30 days.\nIf user says last 30 days, use start date 30 days ago until current date.\nOutput ONLY a valid JSON object. Do not explain, do not use markdown code blocks, do not add prefixes.\nExample Input: 'Check apple and Microsoft for last week'\nExample Output: {\"start_date\": \"2026-06-02\", \"end_date\": \"2026-06-09\", \"tickers\": [\"AAPL\", \"MSFT\"]}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -464,
+        -80
+      ],
+      "id": "0a62fe47-0a47-476b-bfeb-363ad0f1155b",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "default-session",
+        "contextWindowLength": 10
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.4,
+      "position": [
+        -416,
+        128
+      ],
+      "id": "e01d166e-7416-4e41-b6fc-594d91ce8d04",
+      "name": "Postgres Chat Memory",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "llama3.2:3b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        -608,
+        128
+      ],
+      "id": "f43fdf23-cc32-4241-82c3-fc3e59e6e801",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH RawMetrics AS (\n    SELECT \n        ticker, \n        ts::date as signal_date, \n        price,\n        -- Trend: 1 if Bullish (Price above EMA50), -1 if Bearish (Price below EMA50)\n        -- Using Price vs EMA50 is a faster, more responsive trigger than EMA50 vs EMA100\n        (CASE WHEN price > ema50 THEN 1 ELSE -1 END) AS trend_score\n    FROM tech_analysis_view \n    WHERE ts::date BETWEEN '{{ $json.output.parseJson().start_date }}'::date AND '{{ $json.output.parseJson().end_date }}'::date\n    AND ticker = ANY(string_to_array(replace(replace('{{ $json.output.parseJson().tickers }}', '[', ''), ']', ''), ','))\n)\nSELECT \n    ticker, \n    signal_date, \n    price,\n    CASE \n        -- If trend is 1 (Price > EMA50), BUY. If -1, SELL.\n        WHEN trend_score = 1 THEN 'Buy'\n        ELSE 'Sell'\n    END AS recommendation,\n    'Trend_Score:' || trend_score AS audit_log\nFROM RawMetrics\nORDER BY signal_date DESC, ticker ASC",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -112,
+        -64
+      ],
+      "id": "ba76175e-bd75-4c43-949b-a5b5fcffdb3a",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        96,
+        -64
+      ],
+      "id": "800fda75-4548-4f27-b6d2-20b5f4ae8e72",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Access the aggregated array\nconst aggregatedItem = items[0].json; \nconst data = aggregatedItem.data; // This is the array of your rows\n\nreturn [{\n  html: `\n    <script src=\"https://cdn.jsdelivr.net/npm/chart.js\"></script>\n    <div style=\"width: 100%; height: 400px; background: white; padding: 20px;\">\n        <canvas id=\"myChart\"></canvas>\n    </div>\n    <script>\n      const rawData = ${JSON.stringify(data)};\n      const ctx = document.getElementById('myChart').getContext('2d');\n      new Chart(ctx, {\n        type: 'line',\n        data: {\n          labels: rawData.map(d => d.signal_date),\n          datasets: [{\n            label: 'Price',\n            data: rawData.map(d => d.price),\n            borderColor: '#3b82f6'\n          }]\n        }\n      });\n    </script>\n  `\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        -64
+      ],
+      "id": "8f858b12-1eca-4505-ba51-13d36f31ccf4",
+      "name": "Code in JavaScript"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres Chat Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "YOUR_VERSION_ID",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "YOUR_INSTANCE_ID"
+  },
+  "id": "YOUR_WORKFLOW_ID",
+  "tags": []
+}
