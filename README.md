@@ -41,8 +41,8 @@ A fully local, zero-cloud-cost stock analysis agent running on commodity hardwar
 
 **1. Clone the repository**
 ```bash
-git clone https://github.com/your-username/local-stock-analyst-agent.git
-cd local-stock-analyst-agent
+git clone https://github.com/sidr-tech/stock-analyst-agent-onprem.git
+cd stock-analyst-agent-onprem
 ```
 
 **2. Start the stack**
